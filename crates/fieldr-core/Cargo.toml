@@ -1,0 +1,18 @@
+[package]
+name = "fieldr-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Core VTQ telemetry types, PDU register-block coalescing, client traits, and SBO wire frames for fieldr"
+license.workspace = true
+repository.workspace = true
+keywords = ["scada", "plc", "industrial", "telemetry", "protocol"]
+categories = ["encoding", "data-structures"]
+publish.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

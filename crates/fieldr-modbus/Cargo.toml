@@ -1,0 +1,17 @@
+[package]
+name = "fieldr-modbus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Pure-Rust Modbus TCP and RTU PDU frame codecs and register-block coalescing for fieldr"
+license.workspace = true
+repository.workspace = true
+keywords = ["modbus", "plc", "scada", "industrial", "protocol"]
+categories = ["encoding", "network-programming"]
+publish.workspace = true
+
+[dependencies]
+fieldr-core = { workspace = true }
+
+[lints]
+workspace = true

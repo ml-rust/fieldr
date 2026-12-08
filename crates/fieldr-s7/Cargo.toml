@@ -1,0 +1,17 @@
+[package]
+name = "fieldr-s7"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Pure-Rust TPKT/COTP/S7comm read-only PDU codec, DB address parser, and PDU packer for fieldr"
+license.workspace = true
+repository.workspace = true
+keywords = ["s7", "siemens", "plc", "scada", "industrial"]
+categories = ["encoding", "parsing", "network-programming"]
+publish.workspace = true
+
+[dependencies]
+fieldr-core = { workspace = true }
+
+[lints]
+workspace = true

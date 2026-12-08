@@ -1,0 +1,64 @@
+[workspace]
+members = ["crates/*"]
+default-members = [".", "crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0"
+repository = "https://github.com/ml-rust/fieldr"
+publish = true
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2.0"
+fieldr-core = { path = "crates/fieldr-core", version = "=0.1.0" }
+fieldr-modbus = { path = "crates/fieldr-modbus", version = "=0.1.0" }
+fieldr-s7 = { path = "crates/fieldr-s7", version = "=0.1.0" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+
+[package]
+name = "fieldr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Pure-Rust, runtime-agnostic industrial OT protocol codecs: Modbus TCP/RTU, Siemens S7 (S7comm), PLC PDU register coalescing, VTQ samples, and SBO wire frames"
+license.workspace = true
+repository.workspace = true
+homepage = "https://github.com/ml-rust/fieldr"
+readme = "README.md"
+keywords = ["modbus", "s7", "plc", "iiot", "industrial"]
+categories = ["encoding", "network-programming", "parsing"]
+publish.workspace = true
+exclude = [".agents/", ".claude/", "resource/", ".github/", "crates/"]
+
+[dependencies]
+fieldr-core = { workspace = true }
+fieldr-modbus = { workspace = true }
+fieldr-s7 = { workspace = true }
+
+[lints]
+workspace = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
