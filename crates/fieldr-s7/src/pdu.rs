@@ -1,6 +1,6 @@
 //! Pure-Rust TPKT / COTP / S7comm read-only PDU codec and PDU item packer.
 
-use fieldr_core::{FieldError, FieldResult};
+use fieldr_core::{FieldError, FieldResult, Value};
 
 use crate::address::{S7Address, S7DataType};
 
@@ -110,6 +110,48 @@ impl S7ReturnCode {
             other => Self::Other(other),
         }
     }
+
+    /// Convert to the wire return code byte.
+    #[must_use]
+    pub const fn as_byte(self) -> u8 {
+        match self {
+            Self::Success => 0xFF,
+            Self::AddressOutOfRange => 0x05,
+            Self::TypeNotSupported => 0x06,
+            Self::ObjectDoesNotExist => 0x0A,
+            Self::Other(other) => other,
+        }
+    }
+}
+
+/// Target scalar type for decoding an S7 Read Variable item payload into [`Value`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum S7ValueType {
+    /// Single boolean bit (`Bool`; non-zero byte decodes to `true`).
+    Bool,
+    /// Signed 16-bit big-endian integer (`Int16` -> [`Value::I16`]).
+    Int16,
+    /// Unsigned 16-bit big-endian integer (`UInt16` -> [`Value::U16`]).
+    UInt16,
+    /// Signed 32-bit big-endian integer (`Int32` -> [`Value::I32`]).
+    Int32,
+    /// IEEE-754 32-bit big-endian float (`Real32` -> [`Value::F32`]).
+    Real32,
+    /// IEEE-754 64-bit big-endian float (`Real64` -> [`Value::F64`]).
+    Real64,
+}
+
+impl S7ValueType {
+    /// Expected payload width in bytes.
+    #[must_use]
+    pub const fn byte_len(self) -> usize {
+        match self {
+            Self::Bool => 1,
+            Self::Int16 | Self::UInt16 => 2,
+            Self::Int32 | Self::Real32 => 4,
+            Self::Real64 => 8,
+        }
+    }
 }
 
 /// Single item payload in a decoded S7comm Read Variable response.
@@ -123,6 +165,43 @@ pub struct S7ReadItemResult {
     pub data: Vec<u8>,
 }
 
+impl S7ReadItemResult {
+    /// Decode this item's big-endian payload into a typed [`Value`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FieldError::ProtocolException`] when `return_code != S7ReturnCode::Success`,
+    /// or [`FieldError::InvalidLength`] if `data.len()` does not match `value_type.byte_len()`.
+    pub fn decode_value(&self, value_type: S7ValueType) -> FieldResult<Value> {
+        if self.return_code != S7ReturnCode::Success {
+            return Err(FieldError::ProtocolException {
+                function: S7_FUNC_READ_VAR,
+                code: self.return_code.as_byte(),
+            });
+        }
+        match (value_type, self.data.as_slice()) {
+            (S7ValueType::Bool, [b]) => Ok(Value::Bool(*b != 0)),
+            (S7ValueType::Int16, [b0, b1]) => Ok(Value::I16(i16::from_be_bytes([*b0, *b1]))),
+            (S7ValueType::UInt16, [b0, b1]) => Ok(Value::U16(u16::from_be_bytes([*b0, *b1]))),
+            (S7ValueType::Int32, [b0, b1, b2, b3]) => {
+                Ok(Value::I32(i32::from_be_bytes([*b0, *b1, *b2, *b3])))
+            }
+            (S7ValueType::Real32, [b0, b1, b2, b3]) => {
+                Ok(Value::F32(f32::from_be_bytes([*b0, *b1, *b2, *b3])))
+            }
+            (S7ValueType::Real64, [b0, b1, b2, b3, b4, b5, b6, b7]) => {
+                Ok(Value::F64(f64::from_be_bytes([
+                    *b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7,
+                ])))
+            }
+            _ => Err(FieldError::InvalidLength {
+                expected: value_type.byte_len(),
+                actual: self.data.len(),
+            }),
+        }
+    }
+}
+
 /// Decoded S7comm Read Variable (`0x04`) Ack-Data response.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct S7ReadResponse {
@@ -130,6 +209,28 @@ pub struct S7ReadResponse {
     pub pdu_ref: u16,
     /// Decoded per-item results.
     pub items: Vec<S7ReadItemResult>,
+}
+
+impl S7ReadResponse {
+    /// Decode all response items into typed [`Value`]s matching `types` 1-to-1.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FieldError::InvalidLength`] if `self.items.len() != types.len()`,
+    /// or propagates per-item decode errors from [`S7ReadItemResult::decode_value`].
+    pub fn decode_values(&self, types: &[S7ValueType]) -> FieldResult<Vec<Value>> {
+        if self.items.len() != types.len() {
+            return Err(FieldError::InvalidLength {
+                expected: types.len(),
+                actual: self.items.len(),
+            });
+        }
+        let mut out = Vec::with_capacity(types.len());
+        for (item, &ty) in self.items.iter().zip(types.iter()) {
+            out.push(item.decode_value(ty)?);
+        }
+        Ok(out)
+    }
 }
 
 /// Pack [`S7ReadItem`]s into batches that fit within both request and response PDU budgets.
@@ -361,6 +462,79 @@ pub fn decode_tpkt_read_response(bytes: &[u8]) -> FieldResult<S7ReadResponse> {
     Ok(S7ReadResponse { pdu_ref, items })
 }
 
+/// Encode an [`S7ReadResponse`] wrapped in TPKT + COTP DT + S7comm Ack-Data headers.
+///
+/// # Errors
+///
+/// Returns [`FieldError::InvalidFrame`] if `response.items` exceeds 255 items or frame lengths
+/// exceed `u16`.
+pub fn encode_tpkt_read_response(response: &S7ReadResponse) -> FieldResult<Vec<u8>> {
+    let item_count = u8::try_from(response.items.len())
+        .map_err(|_| FieldError::InvalidFrame("S7 read response exceeds 255 items".to_owned()))?;
+
+    let mut data_section = Vec::new();
+    for (idx, item) in response.items.iter().enumerate() {
+        let raw_len = match item.transport_size {
+            0x03 if item.data.len() == 1 => 1usize,
+            0x03..=0x05 => item.data.len().saturating_mul(8),
+            _ => item.data.len(),
+        };
+        let raw_len_u16 = u16::try_from(raw_len).map_err(|_| {
+            FieldError::InvalidFrame("S7 response item length exceeds u16".to_owned())
+        })?;
+        data_section.push(item.return_code.as_byte());
+        data_section.push(item.transport_size);
+        data_section.extend_from_slice(&raw_len_u16.to_be_bytes());
+        data_section.extend_from_slice(&item.data);
+        if item.data.len() % 2 == 1 && idx + 1 < response.items.len() {
+            data_section.push(0x00);
+        }
+    }
+
+    let data_len_u16 = u16::try_from(data_section.len())
+        .map_err(|_| FieldError::InvalidFrame("S7 response data length exceeds u16".to_owned()))?;
+    let total_len = TPKT_HEADER_LEN
+        + COTP_DT_HEADER.len()
+        + S7_ACK_HEADER_LEN
+        + S7_READ_PARAM_HEADER_LEN
+        + data_section.len();
+    let total_len_u16 = u16::try_from(total_len)
+        .map_err(|_| FieldError::InvalidFrame("TPKT frame length exceeds u16".to_owned()))?;
+
+    let mut out = Vec::with_capacity(total_len);
+    out.push(TPKT_VERSION);
+    out.push(0x00);
+    out.extend_from_slice(&total_len_u16.to_be_bytes());
+    out.extend_from_slice(&COTP_DT_HEADER);
+    out.push(S7_PROTOCOL_ID);
+    out.push(S7_ROSCTR_ACK_DATA);
+    out.extend_from_slice(&0u16.to_be_bytes());
+    out.extend_from_slice(&response.pdu_ref.to_be_bytes());
+    out.extend_from_slice(&(S7_READ_PARAM_HEADER_LEN as u16).to_be_bytes());
+    out.extend_from_slice(&data_len_u16.to_be_bytes());
+    out.push(0x00);
+    out.push(0x00);
+    out.push(S7_FUNC_READ_VAR);
+    out.push(item_count);
+    out.extend_from_slice(&data_section);
+    Ok(out)
+}
+
+/// Decode a TPKT + COTP DT + S7comm Read Variable response directly into `(pdu_ref, Vec<Value>)`.
+///
+/// # Errors
+///
+/// Returns [`FieldError`] on frame decode failure, item count mismatch, non-success item return
+/// codes, or payload byte-length mismatch.
+pub fn decode_tpkt_read_values(
+    bytes: &[u8],
+    types: &[S7ValueType],
+) -> FieldResult<(u16, Vec<Value>)> {
+    let resp = decode_tpkt_read_response(bytes)?;
+    let values = resp.decode_values(types)?;
+    Ok((resp.pdu_ref, values))
+}
+
 /// Helper to check whether an [`S7Address`] uses bit transport sizing.
 #[must_use]
 pub const fn is_bit_address(address: S7Address) -> bool {
@@ -369,13 +543,14 @@ pub const fn is_bit_address(address: S7Address) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use fieldr_core::FieldResult;
+    use fieldr_core::{FieldError, FieldResult, Value};
 
     use crate::address::S7Address;
 
     use super::{
-        DEFAULT_S7_PDU_SIZE, S7ReadItem, S7ReadRequest, S7ReturnCode, decode_tpkt_read_response,
-        encode_tpkt_read_request, pack_read_items,
+        DEFAULT_S7_PDU_SIZE, S7ReadItem, S7ReadItemResult, S7ReadRequest, S7ReadResponse,
+        S7ReturnCode, S7ValueType, decode_tpkt_read_response, decode_tpkt_read_values,
+        encode_tpkt_read_request, encode_tpkt_read_response, pack_read_items,
     };
 
     #[test]
@@ -428,6 +603,103 @@ mod tests {
         assert_eq!(batches.len(), 2);
         assert_eq!(batches[0].len(), 19);
         assert_eq!(batches[1].len(), 6);
+        Ok(())
+    }
+
+    #[test]
+    fn decodes_typed_db_response_values_big_endian() -> FieldResult<()> {
+        let resp = S7ReadResponse {
+            pdu_ref: 0x002A,
+            items: vec![
+                S7ReadItemResult {
+                    return_code: S7ReturnCode::Success,
+                    transport_size: 0x03, // Bit (1 byte -> odd length, padded before next item)
+                    data: vec![0x01],
+                },
+                S7ReadItemResult {
+                    return_code: S7ReturnCode::Success,
+                    transport_size: 0x04,
+                    data: (-1234i16).to_be_bytes().to_vec(),
+                },
+                S7ReadItemResult {
+                    return_code: S7ReturnCode::Success,
+                    transport_size: 0x04,
+                    data: 54321u16.to_be_bytes().to_vec(),
+                },
+                S7ReadItemResult {
+                    return_code: S7ReturnCode::Success,
+                    transport_size: 0x04,
+                    data: (-987_654_321i32).to_be_bytes().to_vec(),
+                },
+                S7ReadItemResult {
+                    return_code: S7ReturnCode::Success,
+                    transport_size: 0x07, // Real (byte-counted)
+                    data: 42.5f32.to_be_bytes().to_vec(),
+                },
+                S7ReadItemResult {
+                    return_code: S7ReturnCode::Success,
+                    transport_size: 0x04,
+                    data: 123_456.789_012_3f64.to_be_bytes().to_vec(),
+                },
+            ],
+        };
+
+        let wire = encode_tpkt_read_response(&resp)?;
+        let types = [
+            S7ValueType::Bool,
+            S7ValueType::Int16,
+            S7ValueType::UInt16,
+            S7ValueType::Int32,
+            S7ValueType::Real32,
+            S7ValueType::Real64,
+        ];
+        let (pdu_ref, values) = decode_tpkt_read_values(&wire, &types)?;
+        assert_eq!(pdu_ref, 0x002A);
+        assert_eq!(
+            values,
+            vec![
+                Value::Bool(true),
+                Value::I16(-1234),
+                Value::U16(54321),
+                Value::I32(-987_654_321),
+                Value::F32(42.5),
+                Value::F64(123_456.789_012_3),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn typed_decode_rejects_item_error_and_width_mismatch() -> FieldResult<()> {
+        let err_resp = S7ReadResponse {
+            pdu_ref: 1,
+            items: vec![S7ReadItemResult {
+                return_code: S7ReturnCode::AddressOutOfRange,
+                transport_size: 0x00,
+                data: Vec::new(),
+            }],
+        };
+        let wire = encode_tpkt_read_response(&err_resp)?;
+        assert_eq!(
+            decode_tpkt_read_values(&wire, &[S7ValueType::UInt16]),
+            Err(FieldError::ProtocolException {
+                function: 0x04,
+                code: 0x05,
+            })
+        );
+
+        let short_item = S7ReadItemResult {
+            return_code: S7ReturnCode::Success,
+            transport_size: 0x04,
+            data: vec![0x00, 0x01],
+        };
+        assert_eq!(
+            short_item.decode_value(S7ValueType::Real32),
+            Err(FieldError::InvalidLength {
+                expected: 4,
+                actual: 2,
+            })
+        );
         Ok(())
     }
 }

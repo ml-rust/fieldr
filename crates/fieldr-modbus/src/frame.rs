@@ -13,6 +13,15 @@ pub const MODBUS_TCP_PROTOCOL_ID: u16 = 0x0000;
 /// Maximum Modbus PDU length in bytes (253 bytes per Modbus spec).
 pub const MODBUS_MAX_PDU_LEN: usize = 253;
 
+/// Maximum number of coils writable in a single FC15 request (Modbus spec).
+pub const MODBUS_MAX_WRITE_COILS: usize = 1968;
+
+/// Maximum number of holding registers writable in a single FC16 request (Modbus spec).
+pub const MODBUS_MAX_WRITE_REGISTERS: usize = 123;
+
+const MODBUS_COIL_ON: u16 = 0xFF00;
+const MODBUS_COIL_OFF: u16 = 0x0000;
+
 /// Supported Modbus function codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -29,6 +38,8 @@ pub enum FunctionCode {
     WriteSingleCoil = 0x05,
     /// FC06: Write Single Register.
     WriteSingleRegister = 0x06,
+    /// FC15 (`0x0F`): Write Multiple Coils.
+    WriteMultipleCoils = 0x0F,
     /// FC16 (`0x10`): Write Multiple Registers.
     WriteMultipleRegisters = 0x10,
 }
@@ -47,6 +58,7 @@ impl FunctionCode {
             0x04 => Ok(Self::ReadInputRegisters),
             0x05 => Ok(Self::WriteSingleCoil),
             0x06 => Ok(Self::WriteSingleRegister),
+            0x0F => Ok(Self::WriteMultipleCoils),
             0x10 => Ok(Self::WriteMultipleRegisters),
             other => Err(FieldError::UnsupportedFunction(other)),
         }
@@ -122,12 +134,29 @@ pub enum ModbusPdu {
         /// Number of registers or coils to read.
         quantity: u16,
     },
+    /// Read coils or discrete inputs response for FC01 or FC02.
+    ///
+    /// Bits are packed LSB-first per Modbus specification. When decoded from the wire,
+    /// `values` contains `byte_count * 8` bits (trailing pad bits are `false`).
+    ReadBitsResponse {
+        /// Function code (`ReadCoils` or `ReadDiscreteInputs`).
+        function: FunctionCode,
+        /// Bit values starting from the requested address.
+        values: Vec<bool>,
+    },
     /// Read registers response for FC03 or FC04.
     ReadRegistersResponse {
         /// Function code (`ReadHoldingRegisters` or `ReadInputRegisters`).
         function: FunctionCode,
         /// Big-endian 16-bit register values.
         values: Vec<u16>,
+    },
+    /// Write single coil request or echo response (FC05).
+    WriteSingleCoil {
+        /// Coil address.
+        address: u16,
+        /// Coil state (`true` = `0xFF00`, `false` = `0x0000`).
+        value: bool,
     },
     /// Write single register request or echo response (FC06).
     WriteSingleRegister {
@@ -136,11 +165,25 @@ pub enum ModbusPdu {
         /// 16-bit register value.
         value: u16,
     },
+    /// Write multiple coils request (FC15 / `0x0F`).
+    WriteMultipleCoilsRequest {
+        /// Starting coil address.
+        start_address: u16,
+        /// Coil states to write (1..=1968).
+        values: Vec<bool>,
+    },
+    /// Write multiple coils response (FC15 / `0x0F`).
+    WriteMultipleCoilsResponse {
+        /// Starting coil address.
+        start_address: u16,
+        /// Number of coils written.
+        quantity: u16,
+    },
     /// Write multiple registers request (FC16 / `0x10`).
     WriteMultipleRegistersRequest {
         /// Starting register address.
         start_address: u16,
-        /// Register values to write.
+        /// Register values to write (1..=123).
         values: Vec<u16>,
     },
     /// Write multiple registers response (FC16 / `0x10`).
@@ -160,6 +203,54 @@ pub enum ModbusPdu {
 }
 
 impl ModbusPdu {
+    /// Return `true` when this PDU variant is valid as a client request.
+    #[must_use]
+    pub const fn is_request(&self) -> bool {
+        matches!(
+            self,
+            Self::ReadRequest { .. }
+                | Self::WriteSingleCoil { .. }
+                | Self::WriteSingleRegister { .. }
+                | Self::WriteMultipleCoilsRequest { .. }
+                | Self::WriteMultipleRegistersRequest { .. }
+        )
+    }
+
+    /// Return `true` when this PDU variant is valid as a server response.
+    #[must_use]
+    pub const fn is_response(&self) -> bool {
+        matches!(
+            self,
+            Self::ReadBitsResponse { .. }
+                | Self::ReadRegistersResponse { .. }
+                | Self::WriteSingleCoil { .. }
+                | Self::WriteSingleRegister { .. }
+                | Self::WriteMultipleCoilsResponse { .. }
+                | Self::WriteMultipleRegistersResponse { .. }
+                | Self::Exception { .. }
+        )
+    }
+
+    /// Return the base function code byte (without the `0x80` exception bit).
+    #[must_use]
+    pub const fn function_byte(&self) -> u8 {
+        match self {
+            Self::ReadRequest { function, .. }
+            | Self::ReadBitsResponse { function, .. }
+            | Self::ReadRegistersResponse { function, .. } => function.as_byte(),
+            Self::WriteSingleCoil { .. } => FunctionCode::WriteSingleCoil.as_byte(),
+            Self::WriteSingleRegister { .. } => FunctionCode::WriteSingleRegister.as_byte(),
+            Self::WriteMultipleCoilsRequest { .. } | Self::WriteMultipleCoilsResponse { .. } => {
+                FunctionCode::WriteMultipleCoils.as_byte()
+            }
+            Self::WriteMultipleRegistersRequest { .. }
+            | Self::WriteMultipleRegistersResponse { .. } => {
+                FunctionCode::WriteMultipleRegisters.as_byte()
+            }
+            Self::Exception { function, .. } => *function,
+        }
+    }
+
     /// Encode this PDU into wire bytes.
     ///
     /// # Errors
@@ -194,6 +285,29 @@ impl ModbusPdu {
                 out.extend_from_slice(&start_address.to_be_bytes());
                 out.extend_from_slice(&quantity.to_be_bytes());
             }
+            Self::ReadBitsResponse { function, values } => {
+                if !matches!(
+                    function,
+                    FunctionCode::ReadCoils | FunctionCode::ReadDiscreteInputs
+                ) {
+                    return Err(FieldError::InvalidFrame(format!(
+                        "function 0x{:02x} is not a bit read response",
+                        function.as_byte()
+                    )));
+                }
+                if values.is_empty() {
+                    return Err(FieldError::InvalidFrame(
+                        "bit read response must contain at least one bit".to_owned(),
+                    ));
+                }
+                let packed = pack_bits(values);
+                let byte_count_u8 = u8::try_from(packed.len()).map_err(|_| {
+                    FieldError::InvalidFrame("bit response exceeds 255 bytes".to_owned())
+                })?;
+                out.push(function.as_byte());
+                out.push(byte_count_u8);
+                out.extend_from_slice(&packed);
+            }
             Self::ReadRegistersResponse { function, values } => {
                 if !matches!(
                     function,
@@ -214,18 +328,58 @@ impl ModbusPdu {
                     out.extend_from_slice(&val.to_be_bytes());
                 }
             }
+            Self::WriteSingleCoil { address, value } => {
+                let raw = if *value {
+                    MODBUS_COIL_ON
+                } else {
+                    MODBUS_COIL_OFF
+                };
+                out.push(FunctionCode::WriteSingleCoil.as_byte());
+                out.extend_from_slice(&address.to_be_bytes());
+                out.extend_from_slice(&raw.to_be_bytes());
+            }
             Self::WriteSingleRegister { address, value } => {
                 out.push(FunctionCode::WriteSingleRegister.as_byte());
                 out.extend_from_slice(&address.to_be_bytes());
                 out.extend_from_slice(&value.to_be_bytes());
             }
+            Self::WriteMultipleCoilsRequest {
+                start_address,
+                values,
+            } => {
+                if values.is_empty() || values.len() > MODBUS_MAX_WRITE_COILS {
+                    return Err(FieldError::InvalidFrame(format!(
+                        "write multiple coils count {} out of 1..={MODBUS_MAX_WRITE_COILS} range",
+                        values.len()
+                    )));
+                }
+                let quantity = u16::try_from(values.len())
+                    .map_err(|_| FieldError::InvalidFrame("coil count exceeds u16".to_owned()))?;
+                let packed = pack_bits(values);
+                let byte_count = u8::try_from(packed.len()).map_err(|_| {
+                    FieldError::InvalidFrame("coil byte count exceeds u8".to_owned())
+                })?;
+                out.push(FunctionCode::WriteMultipleCoils.as_byte());
+                out.extend_from_slice(&start_address.to_be_bytes());
+                out.extend_from_slice(&quantity.to_be_bytes());
+                out.push(byte_count);
+                out.extend_from_slice(&packed);
+            }
+            Self::WriteMultipleCoilsResponse {
+                start_address,
+                quantity,
+            } => {
+                out.push(FunctionCode::WriteMultipleCoils.as_byte());
+                out.extend_from_slice(&start_address.to_be_bytes());
+                out.extend_from_slice(&quantity.to_be_bytes());
+            }
             Self::WriteMultipleRegistersRequest {
                 start_address,
                 values,
             } => {
-                if values.is_empty() || values.len() > 123 {
+                if values.is_empty() || values.len() > MODBUS_MAX_WRITE_REGISTERS {
                     return Err(FieldError::InvalidFrame(format!(
-                        "write multiple registers count {} out of 1..=123 range",
+                        "write multiple registers count {} out of 1..={MODBUS_MAX_WRITE_REGISTERS} range",
                         values.len()
                     )));
                 }
@@ -302,6 +456,7 @@ impl ModbusPdu {
                     quantity,
                 })
             }
+            FunctionCode::WriteSingleCoil => decode_write_single_coil(bytes),
             FunctionCode::WriteSingleRegister => {
                 if bytes.len() != 5 {
                     return Err(FieldError::InvalidLength {
@@ -314,6 +469,39 @@ impl ModbusPdu {
                     value: u16::from_be_bytes([bytes[3], bytes[4]]),
                 })
             }
+            FunctionCode::WriteMultipleCoils => {
+                if bytes.len() < 6 {
+                    return Err(FieldError::InvalidLength {
+                        expected: 6,
+                        actual: bytes.len(),
+                    });
+                }
+                let start_address = u16::from_be_bytes([bytes[1], bytes[2]]);
+                let quantity = usize::from(u16::from_be_bytes([bytes[3], bytes[4]]));
+                if quantity == 0 || quantity > MODBUS_MAX_WRITE_COILS {
+                    return Err(FieldError::InvalidFrame(format!(
+                        "write multiple coils quantity {quantity} out of 1..={MODBUS_MAX_WRITE_COILS} range"
+                    )));
+                }
+                let byte_count = usize::from(bytes[5]);
+                let expected_bytes = quantity.div_ceil(8);
+                if byte_count != expected_bytes {
+                    return Err(FieldError::InvalidFrame(format!(
+                        "byte count {byte_count} does not match coil quantity {quantity}"
+                    )));
+                }
+                if bytes.len() != 6 + byte_count {
+                    return Err(FieldError::InvalidLength {
+                        expected: 6 + byte_count,
+                        actual: bytes.len(),
+                    });
+                }
+                let values = unpack_bits(&bytes[6..], quantity);
+                Ok(Self::WriteMultipleCoilsRequest {
+                    start_address,
+                    values,
+                })
+            }
             FunctionCode::WriteMultipleRegisters => {
                 if bytes.len() < 6 {
                     return Err(FieldError::InvalidLength {
@@ -323,6 +511,11 @@ impl ModbusPdu {
                 }
                 let start_address = u16::from_be_bytes([bytes[1], bytes[2]]);
                 let quantity = u16::from_be_bytes([bytes[3], bytes[4]]);
+                if quantity == 0 || usize::from(quantity) > MODBUS_MAX_WRITE_REGISTERS {
+                    return Err(FieldError::InvalidFrame(format!(
+                        "write multiple registers quantity {quantity} out of 1..={MODBUS_MAX_WRITE_REGISTERS} range"
+                    )));
+                }
                 let byte_count = usize::from(bytes[5]);
                 if byte_count != usize::from(quantity) * 2 {
                     return Err(FieldError::InvalidFrame(format!(
@@ -344,7 +537,6 @@ impl ModbusPdu {
                     values,
                 })
             }
-            FunctionCode::WriteSingleCoil => Err(FieldError::UnsupportedFunction(fc_byte)),
         }
     }
 
@@ -375,6 +567,28 @@ impl ModbusPdu {
         }
         let function = FunctionCode::from_byte(fc_byte)?;
         match function {
+            FunctionCode::ReadCoils | FunctionCode::ReadDiscreteInputs => {
+                if bytes.len() < 2 {
+                    return Err(FieldError::InvalidLength {
+                        expected: 2,
+                        actual: bytes.len(),
+                    });
+                }
+                let byte_count = usize::from(bytes[1]);
+                if byte_count == 0 {
+                    return Err(FieldError::InvalidFrame(
+                        "bit response byte count must be greater than zero".to_owned(),
+                    ));
+                }
+                if bytes.len() != 2 + byte_count {
+                    return Err(FieldError::InvalidLength {
+                        expected: 2 + byte_count,
+                        actual: bytes.len(),
+                    });
+                }
+                let values = unpack_bits(&bytes[2..], byte_count * 8);
+                Ok(Self::ReadBitsResponse { function, values })
+            }
             FunctionCode::ReadHoldingRegisters | FunctionCode::ReadInputRegisters => {
                 if bytes.len() < 2 {
                     return Err(FieldError::InvalidLength {
@@ -400,6 +614,7 @@ impl ModbusPdu {
                 }
                 Ok(Self::ReadRegistersResponse { function, values })
             }
+            FunctionCode::WriteSingleCoil => decode_write_single_coil(bytes),
             FunctionCode::WriteSingleRegister => {
                 if bytes.len() != 5 {
                     return Err(FieldError::InvalidLength {
@@ -410,6 +625,18 @@ impl ModbusPdu {
                 Ok(Self::WriteSingleRegister {
                     address: u16::from_be_bytes([bytes[1], bytes[2]]),
                     value: u16::from_be_bytes([bytes[3], bytes[4]]),
+                })
+            }
+            FunctionCode::WriteMultipleCoils => {
+                if bytes.len() != 5 {
+                    return Err(FieldError::InvalidLength {
+                        expected: 5,
+                        actual: bytes.len(),
+                    });
+                }
+                Ok(Self::WriteMultipleCoilsResponse {
+                    start_address: u16::from_be_bytes([bytes[1], bytes[2]]),
+                    quantity: u16::from_be_bytes([bytes[3], bytes[4]]),
                 })
             }
             FunctionCode::WriteMultipleRegisters => {
@@ -424,11 +651,48 @@ impl ModbusPdu {
                     quantity: u16::from_be_bytes([bytes[3], bytes[4]]),
                 })
             }
-            FunctionCode::ReadCoils
-            | FunctionCode::ReadDiscreteInputs
-            | FunctionCode::WriteSingleCoil => Err(FieldError::UnsupportedFunction(fc_byte)),
         }
     }
+}
+
+fn decode_write_single_coil(bytes: &[u8]) -> FieldResult<ModbusPdu> {
+    if bytes.len() != 5 {
+        return Err(FieldError::InvalidLength {
+            expected: 5,
+            actual: bytes.len(),
+        });
+    }
+    let address = u16::from_be_bytes([bytes[1], bytes[2]]);
+    let raw_val = u16::from_be_bytes([bytes[3], bytes[4]]);
+    let value = match raw_val {
+        MODBUS_COIL_ON => true,
+        MODBUS_COIL_OFF => false,
+        other => {
+            return Err(FieldError::InvalidFrame(format!(
+                "invalid write single coil value 0x{other:04x} (expected 0x0000 or 0xFF00)"
+            )));
+        }
+    };
+    Ok(ModbusPdu::WriteSingleCoil { address, value })
+}
+
+fn pack_bits(bits: &[bool]) -> Vec<u8> {
+    let mut out = vec![0u8; bits.len().div_ceil(8)];
+    for (idx, &bit) in bits.iter().enumerate() {
+        if bit && let Some(slot) = out.get_mut(idx / 8) {
+            *slot |= 1u8 << (idx % 8);
+        }
+    }
+    out
+}
+
+fn unpack_bits(bytes: &[u8], count: usize) -> Vec<bool> {
+    let mut out = Vec::with_capacity(count);
+    for idx in 0..count {
+        let byte = bytes.get(idx / 8).copied().unwrap_or(0);
+        out.push(((byte >> (idx % 8)) & 1) != 0);
+    }
+    out
 }
 
 /// 7-byte Modbus TCP Application Protocol (MBAP) header.
@@ -562,6 +826,38 @@ impl ModbusTcpFrame {
         Ok(out)
     }
 
+    /// Encode this frame as a Modbus TCP client request.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FieldError::InvalidFrame`] if the inner PDU is not a request variant
+    /// or fails wire validation.
+    pub fn encode_request(&self) -> FieldResult<Vec<u8>> {
+        if !self.pdu.is_request() {
+            return Err(FieldError::InvalidFrame(format!(
+                "PDU function 0x{:02x} is not a Modbus request",
+                self.pdu.function_byte()
+            )));
+        }
+        self.encode()
+    }
+
+    /// Encode this frame as a Modbus TCP server response.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FieldError::InvalidFrame`] if the inner PDU is not a response variant
+    /// or fails wire validation.
+    pub fn encode_response(&self) -> FieldResult<Vec<u8>> {
+        if !self.pdu.is_response() {
+            return Err(FieldError::InvalidFrame(format!(
+                "PDU function 0x{:02x} is not a Modbus response",
+                self.pdu.function_byte()
+            )));
+        }
+        self.encode()
+    }
+
     /// Decode a Modbus TCP request frame from wire bytes.
     ///
     /// # Errors
@@ -634,6 +930,50 @@ impl ModbusRtuFrame {
         let crc = crc16_modbus(&out);
         out.extend_from_slice(&crc.to_le_bytes());
         Ok(out)
+    }
+
+    /// Encode this frame as a Modbus RTU client request with trailing CRC-16.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FieldError::InvalidFrame`] if the inner PDU is not a request variant
+    /// or fails wire validation.
+    pub fn encode_request(&self) -> FieldResult<Vec<u8>> {
+        if !self.pdu.is_request() {
+            return Err(FieldError::InvalidFrame(format!(
+                "PDU function 0x{:02x} is not a Modbus request",
+                self.pdu.function_byte()
+            )));
+        }
+        self.encode()
+    }
+
+    /// Encode this frame as a Modbus RTU server response with trailing CRC-16.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FieldError::InvalidFrame`] if the inner PDU is not a response variant
+    /// or fails wire validation.
+    pub fn encode_response(&self) -> FieldResult<Vec<u8>> {
+        if !self.pdu.is_response() {
+            return Err(FieldError::InvalidFrame(format!(
+                "PDU function 0x{:02x} is not a Modbus response",
+                self.pdu.function_byte()
+            )));
+        }
+        self.encode()
+    }
+
+    /// Decode a Modbus RTU request frame and verify its CRC-16.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FieldError::InvalidLength`] if too short, [`FieldError::InvalidChecksum`]
+    /// on CRC mismatch, or [`FieldError`] on PDU validation failure.
+    pub fn decode_request(bytes: &[u8]) -> FieldResult<Self> {
+        let (unit_id, pdu_bytes) = Self::verify_crc(bytes)?;
+        let pdu = ModbusPdu::decode_request(pdu_bytes)?;
+        Ok(Self { unit_id, pdu })
     }
 
     /// Decode a Modbus RTU response frame and verify its CRC-16.
@@ -746,5 +1086,73 @@ mod tests {
         let err = ModbusRtuFrame::decode_response(&wire);
         assert!(matches!(err, Err(FieldError::InvalidChecksum { .. })));
         Ok(())
+    }
+
+    #[test]
+    fn modbus_fc05_and_fc15_roundtrip() -> FieldResult<()> {
+        let fc05 = ModbusTcpFrame::new(
+            10,
+            1,
+            ModbusPdu::WriteSingleCoil {
+                address: 0x00AC,
+                value: true,
+            },
+        );
+        let wire = fc05.encode_request()?;
+        assert_eq!(&wire[7..], &[0x05, 0x00, 0xAC, 0xFF, 0x00]);
+        assert_eq!(ModbusTcpFrame::decode_request(&wire)?, fc05);
+        assert_eq!(ModbusTcpFrame::decode_response(&wire)?, fc05);
+
+        let fc15 = ModbusTcpFrame::new(
+            11,
+            1,
+            ModbusPdu::WriteMultipleCoilsRequest {
+                start_address: 0x0013,
+                values: vec![
+                    true, false, true, true, false, false, true, true, true, false,
+                ],
+            },
+        );
+        let wire15 = fc15.encode_request()?;
+        assert_eq!(
+            &wire15[7..],
+            &[0x0F, 0x00, 0x13, 0x00, 0x0A, 0x02, 0xCD, 0x01]
+        );
+        assert_eq!(ModbusTcpFrame::decode_request(&wire15)?, fc15);
+
+        let resp15 = ModbusTcpFrame::new(
+            11,
+            1,
+            ModbusPdu::WriteMultipleCoilsResponse {
+                start_address: 0x0013,
+                quantity: 10,
+            },
+        );
+        let resp_wire = resp15.encode_response()?;
+        assert_eq!(ModbusTcpFrame::decode_response(&resp_wire)?, resp15);
+        Ok(())
+    }
+
+    #[test]
+    fn encode_response_rejects_request_only_pdu() {
+        let req = ModbusTcpFrame::new(
+            1,
+            1,
+            ModbusPdu::ReadRequest {
+                function: FunctionCode::ReadHoldingRegisters,
+                start_address: 0,
+                quantity: 4,
+            },
+        );
+        assert!(matches!(
+            req.encode_response(),
+            Err(FieldError::InvalidFrame(_))
+        ));
+
+        let rtu_req = ModbusRtuFrame::new(1, req.pdu);
+        assert!(matches!(
+            rtu_req.encode_response(),
+            Err(FieldError::InvalidFrame(_))
+        ));
     }
 }

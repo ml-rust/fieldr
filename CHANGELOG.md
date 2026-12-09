@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `fieldr-modbus`: add `ModbusRegisterBank` for deterministic FC01-FC06 and FC15-FC16 PDU handling, plus symmetric TCP/RTU request and response frame codecs.
+- `fieldr-s7`: add TPKT/COTP (`CR`/`CC`) and S7comm `SetupCommunication` handshake codecs, plus big-endian typed `ReadVar` response decoding into `fieldr_core::Value`.
+
 ## [0.1.0] - 2026-12-08
 
 ### Added
