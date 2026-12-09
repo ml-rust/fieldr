@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 ### Added
 
 - `fieldr-iec104`: add pure-Rust IEC 60870-5-104 APCI (`U`/`S`/`I`), ASDU (`M_SP_TB_1`, `M_ME_NC_1`, `C_SC_NA_1`, `C_IC_NA_1`, `C_CS_NA_1`), and `CP56Time2a` wire codecs, plus `TimestampOrigin::HardwareSoe`, VTQ `Sample`, and `SboWireFrame` mappings.
@@ -22,5 +24,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `fieldr-s7`: add pure-Rust TPKT/COTP/S7comm read-only PDU codec, DB/I/Q/M address parser, and negotiated PDU item packer.
 - `fieldr`: add workspace facade re-exporting `core`, `modbus`, and `s7`.
 
-[Unreleased]: https://github.com/ml-rust/fieldr/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/ml-rust/fieldr/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/ml-rust/fieldr/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/ml-rust/fieldr/releases/tag/v0.1.0
