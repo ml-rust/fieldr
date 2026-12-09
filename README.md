@@ -5,7 +5,7 @@
 <h3>Industrial PLC protocols in pure Rust. Zero unsafe. Runtime-agnostic.</h3>
 
 <p>
-Encode and decode Modbus TCP/RTU and Siemens S7 messages without locking into Tokio, brokers, or a SCADA runtime.
+Encode and decode Modbus TCP/RTU, Siemens S7, and IEC 60870-5-104 messages without locking into Tokio, brokers, or a SCADA runtime.
 </p>
 
 <p>
@@ -56,10 +56,11 @@ Encode and decode Modbus TCP/RTU and Siemens S7 messages without locking into To
 
 | Crate | Purpose |
 | --- | --- |
-| `fieldr` | Facade crate re-exporting `core`, `modbus`, and `s7` |
-| `fieldr-core` | Typed sensor samples (`Sample`, `Value`, `Quality`), register-block coalescer, and client traits |
+| `fieldr` | Facade crate re-exporting `core`, `modbus`, `s7`, and `iec104` |
+| `fieldr-core` | Typed sensor samples (`Sample`, `Value`, `Quality`, `TimestampOrigin::HardwareSoe`), register-block coalescer, and client traits |
 | `fieldr-modbus` | Modbus TCP (MBAP) and RTU (CRC-16) client/server codecs (`FC01`–`FC06`, `FC15`–`FC16`) and `ModbusRegisterBank` |
 | `fieldr-s7` | Siemens S7 handshake (`TPKT`/`COTP`/`SetupCommunication`), `DB` address parser, and typed response decoder |
+| `fieldr-iec104` | IEC 60870-5-104 `APCI` (`U`/`S`/`I`), 1-ms `CP56Time2a` hardware SOE (`M_SP_TB_1`), `M_ME_NC_1`, `C_IC_NA_1`, `C_CS_NA_1`, and SBO `C_SC_NA_1` |
 
 ## Quick Start
 
