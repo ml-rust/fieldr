@@ -59,8 +59,8 @@ TPKT/COTP/S7comm read-only PDU codecs, and protocol-level SBO wire frames.
 | --- | --- |
 | `fieldr` | Facade crate re-exporting `core`, `modbus`, and `s7` |
 | `fieldr-core` | Typed VTQ (`Sample`, `Value`, `Quality`, `TimestampOrigin`), `RegisterBlock` coalescer, `FieldError`, `ProtocolClient`, and `SboWireFrame` |
-| `fieldr-modbus` | Pure-Rust Modbus TCP (MBAP) and Modbus RTU (CRC-16) PDU codecs and 125-register / 2000-coil block coalescing |
-| `fieldr-s7` | Pure-Rust TPKT/COTP/S7comm read-only PDU codec, DB/I/Q/M address parser, and PDU item packer |
+| `fieldr-modbus` | Pure-Rust Modbus TCP (MBAP) and Modbus RTU (CRC-16) client/server PDU codecs (FC01–FC06, FC15–FC16), `ModbusRegisterBank` with atomic writes & exceptions, and 125-register / 2000-coil coalescing |
+| `fieldr-s7` | Pure-Rust TPKT/COTP/SetupCommunication handshake codecs, S7comm read-only PDU & typed `DB` response decoder (`Bool`, `Int16`, `UInt16`, `Int32`, `Real32`, `Real64`), and address parser |
 
 ## Quick Start
 
