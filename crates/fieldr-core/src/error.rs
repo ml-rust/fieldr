@@ -48,6 +48,10 @@ pub enum FieldError {
         code: u8,
     },
 
+    /// Value cannot be represented in the target wire type without loss.
+    #[error("invalid value: {0}")]
+    InvalidValue(String),
+
     /// Function code or command is not supported by this codec.
     #[error("unsupported function code 0x{0:02x}")]
     UnsupportedFunction(u8),
