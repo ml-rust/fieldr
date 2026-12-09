@@ -71,54 +71,87 @@ impl FunctionCode {
     }
 }
 
-/// Standard Modbus exception codes.
+/// Modbus exception codes.
+///
+/// Named variants cover the codes defined by the Modbus application protocol
+/// specification. [`ExceptionCode::Other`] carries any other non-zero code byte, so
+/// vendor-specific exceptions decode instead of failing the frame.
+///
+/// [`ExceptionCode::from_byte`] always maps a defined code to its named variant;
+/// `Other` holding a defined code (e.g. `Other(0x02)`) encodes to the same wire byte
+/// but does not compare equal to the named variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(u8)]
 pub enum ExceptionCode {
     /// `0x01`: Illegal function.
-    IllegalFunction = 0x01,
+    IllegalFunction,
     /// `0x02`: Illegal data address.
-    IllegalDataAddress = 0x02,
+    IllegalDataAddress,
     /// `0x03`: Illegal data value.
-    IllegalDataValue = 0x03,
+    IllegalDataValue,
     /// `0x04`: Server device failure.
-    ServerDeviceFailure = 0x04,
+    ServerDeviceFailure,
     /// `0x05`: Acknowledge.
-    Acknowledge = 0x05,
+    Acknowledge,
     /// `0x06`: Server device busy.
-    ServerDeviceBusy = 0x06,
+    ServerDeviceBusy,
+    /// `0x08`: Memory parity error.
+    MemoryParityError,
     /// `0x0A`: Gateway path unavailable.
-    GatewayPathUnavailable = 0x0A,
+    GatewayPathUnavailable,
     /// `0x0B`: Gateway target device failed to respond.
-    GatewayTargetFailed = 0x0B,
+    GatewayTargetFailed,
+    /// Any other non-zero exception code byte.
+    Other(u8),
 }
 
 impl ExceptionCode {
     /// Parse a wire exception code byte.
     ///
+    /// Defined codes map to their named variant; any other non-zero byte maps to
+    /// [`ExceptionCode::Other`].
+    ///
     /// # Errors
     ///
-    /// Returns [`FieldError::InvalidFrame`] for unknown exception bytes.
+    /// Returns [`FieldError::InvalidFrame`] for `0x00`, which is not a valid exception code.
     pub fn from_byte(byte: u8) -> FieldResult<Self> {
         match byte {
+            0x00 => Err(FieldError::InvalidFrame(
+                "Modbus exception code 0x00 is invalid".to_owned(),
+            )),
             0x01 => Ok(Self::IllegalFunction),
             0x02 => Ok(Self::IllegalDataAddress),
             0x03 => Ok(Self::IllegalDataValue),
             0x04 => Ok(Self::ServerDeviceFailure),
             0x05 => Ok(Self::Acknowledge),
             0x06 => Ok(Self::ServerDeviceBusy),
+            0x08 => Ok(Self::MemoryParityError),
             0x0A => Ok(Self::GatewayPathUnavailable),
             0x0B => Ok(Self::GatewayTargetFailed),
-            other => Err(FieldError::InvalidFrame(format!(
-                "unknown Modbus exception code 0x{other:02x}"
-            ))),
+            other => Ok(Self::Other(other)),
         }
     }
 
     /// Convert to the wire exception code byte.
     #[must_use]
     pub const fn as_byte(self) -> u8 {
-        self as u8
+        match self {
+            Self::IllegalFunction => 0x01,
+            Self::IllegalDataAddress => 0x02,
+            Self::IllegalDataValue => 0x03,
+            Self::ServerDeviceFailure => 0x04,
+            Self::Acknowledge => 0x05,
+            Self::ServerDeviceBusy => 0x06,
+            Self::MemoryParityError => 0x08,
+            Self::GatewayPathUnavailable => 0x0A,
+            Self::GatewayTargetFailed => 0x0B,
+            Self::Other(byte) => byte,
+        }
+    }
+
+    /// Return `true` when this is one of the named, specification-defined codes.
+    #[must_use]
+    pub const fn is_standard(self) -> bool {
+        !matches!(self, Self::Other(_))
     }
 }
 
@@ -406,6 +439,11 @@ impl ModbusPdu {
                 out.extend_from_slice(&quantity.to_be_bytes());
             }
             Self::Exception { function, code } => {
+                if code.as_byte() == 0 {
+                    return Err(FieldError::InvalidFrame(
+                        "Modbus exception code 0x00 is invalid".to_owned(),
+                    ));
+                }
                 out.push(function | 0x80);
                 out.push(code.as_byte());
             }
@@ -1154,5 +1192,52 @@ mod tests {
             rtu_req.encode_response(),
             Err(FieldError::InvalidFrame(_))
         ));
+    }
+
+    #[test]
+    fn exception_code_roundtrips_every_nonzero_byte() -> FieldResult<()> {
+        for byte in 1..=u8::MAX {
+            let code = ExceptionCode::from_byte(byte)?;
+            assert_eq!(code.as_byte(), byte);
+            let named = matches!(byte, 0x01..=0x06 | 0x08 | 0x0A | 0x0B);
+            assert_eq!(code.is_standard(), named, "byte 0x{byte:02x}");
+            if !named {
+                assert_eq!(code, ExceptionCode::Other(byte));
+            }
+        }
+        assert_eq!(
+            ExceptionCode::from_byte(0x08)?,
+            ExceptionCode::MemoryParityError
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn exception_code_zero_is_rejected() {
+        assert!(matches!(
+            ExceptionCode::from_byte(0x00),
+            Err(FieldError::InvalidFrame(_))
+        ));
+        let pdu = ModbusPdu::Exception {
+            function: 0x03,
+            code: ExceptionCode::Other(0x00),
+        };
+        assert!(matches!(pdu.encode(), Err(FieldError::InvalidFrame(_))));
+    }
+
+    #[test]
+    fn modbus_exception_with_vendor_code_roundtrips() -> FieldResult<()> {
+        let frame = ModbusTcpFrame::new(
+            7,
+            1,
+            ModbusPdu::Exception {
+                function: 0x03,
+                code: ExceptionCode::Other(0x80),
+            },
+        );
+        let wire = frame.encode_response()?;
+        assert_eq!(&wire[7..], &[0x83, 0x80]);
+        assert_eq!(ModbusTcpFrame::decode_response(&wire)?, frame);
+        Ok(())
     }
 }
