@@ -58,7 +58,7 @@ Encode and decode Modbus TCP/RTU, Siemens S7, and IEC 60870-5-104 messages witho
 | --- | --- |
 | `fieldr` | Facade crate re-exporting `core`, `modbus`, `s7`, and `iec104` |
 | `fieldr-core` | Typed sensor samples (`Sample`, `Value`, `Quality`, `TimestampOrigin::HardwareSoe`), register-block coalescer, and client traits |
-| `fieldr-modbus` | Modbus TCP (MBAP) and RTU (CRC-16) client/server codecs (`FC01`–`FC06`, `FC15`–`FC16`) and `ModbusRegisterBank` |
+| `fieldr-modbus` | Modbus TCP (MBAP) and RTU (CRC-16) client/server codecs (`FC01`–`FC06`, `FC15`–`FC16`), `ModbusRegisterBank`, and 16/32/64-bit integer and float register value conversion with configurable word order |
 | `fieldr-s7` | Siemens S7 handshake (`TPKT`/`COTP`/`SetupCommunication`), `DB` address parser, and typed response decoder |
 | `fieldr-iec104` | IEC 60870-5-104 `APCI` (`U`/`S`/`I`), 1-ms `CP56Time2a` hardware SOE (`M_SP_TB_1`), `M_ME_NC_1`, `C_IC_NA_1`, `C_CS_NA_1`, and SBO `C_SC_NA_1` |
 

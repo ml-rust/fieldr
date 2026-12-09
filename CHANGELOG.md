@@ -7,6 +7,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `fieldr-modbus`: add `decode_registers`, `encode_registers`, `RegisterValue`, `RegisterType`, and `WordOrder` for u16/i16/u32/i32/f32/u64/i64/f64 register values in either word order. Replace hand-rolled register packing with these functions.
+- `fieldr-modbus`: add lossless `RegisterValue::from_f64`, which rejects non-finite, fractional, and out-of-range input with `FieldError::InvalidValue`. Use it to convert setpoints before encoding.
+- `fieldr-modbus`: re-export `FieldError`, `FieldResult`, `RegisterItem`, and `RegisterBlock`. Drop a direct `fieldr-core` dependency if only these types were needed.
+- `fieldr-modbus`: add `ExceptionCode::MemoryParityError` (`0x08`) and `ExceptionCode::is_standard`. No action needed.
+
+### Changed
+
+- `fieldr-modbus`: `ExceptionCode` gains `Other(u8)` and drops `#[repr(u8)]`, so responses with unlisted non-zero exception codes now decode instead of failing. Replace `code as u8` with `code.as_byte()` and add an `Other(_)` arm to exhaustive matches.
+- `fieldr-core`: `FieldError` gains the `InvalidValue` variant. Add an arm for it to exhaustive matches.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
