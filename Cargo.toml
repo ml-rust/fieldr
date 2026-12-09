@@ -4,7 +4,7 @@ default-members = [".", "crates/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.95"
 license = "Apache-2.0"
@@ -14,10 +14,10 @@ publish = true
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 thiserror = "2.0"
-fieldr-core = { path = "crates/fieldr-core", version = "=0.2.0" }
-fieldr-iec104 = { path = "crates/fieldr-iec104", version = "=0.2.0" }
-fieldr-modbus = { path = "crates/fieldr-modbus", version = "=0.2.0" }
-fieldr-s7 = { path = "crates/fieldr-s7", version = "=0.2.0" }
+fieldr-core = { path = "crates/fieldr-core", version = "=0.3.0" }
+fieldr-iec104 = { path = "crates/fieldr-iec104", version = "=0.3.0" }
+fieldr-modbus = { path = "crates/fieldr-modbus", version = "=0.3.0" }
+fieldr-s7 = { path = "crates/fieldr-s7", version = "=0.3.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

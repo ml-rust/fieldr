@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
 ### Added
 
 - `fieldr-modbus`: add `decode_registers`, `encode_registers`, `RegisterValue`, `RegisterType`, and `WordOrder` for u16/i16/u32/i32/f32/u64/i64/f64 register values in either word order. Replace hand-rolled register packing with these functions.
@@ -36,6 +38,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `fieldr-s7`: add pure-Rust TPKT/COTP/S7comm read-only PDU codec, DB/I/Q/M address parser, and negotiated PDU item packer.
 - `fieldr`: add workspace facade re-exporting `core`, `modbus`, and `s7`.
 
-[Unreleased]: https://github.com/ml-rust/fieldr/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/ml-rust/fieldr/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/ml-rust/fieldr/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/ml-rust/fieldr/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/ml-rust/fieldr/releases/tag/v0.1.0
