@@ -2,11 +2,10 @@
 
 # fieldr
 
-<h3>Industrial OT wire codecs in Rust. Pure std. Zero unsafe. Deterministic.</h3>
+<h3>Industrial PLC protocols in pure Rust. Zero unsafe. Runtime-agnostic.</h3>
 
 <p>
-Typed VTQ samples, PDU register-block coalescing, Modbus TCP/RTU framing,
-TPKT/COTP/S7comm read-only PDU codecs, and protocol-level SBO wire frames.
+Encode and decode Modbus TCP/RTU and Siemens S7 messages without locking into Tokio, brokers, or a SCADA runtime.
 </p>
 
 <p>
@@ -47,30 +46,30 @@ TPKT/COTP/S7comm read-only PDU codecs, and protocol-level SBO wire frames.
 
 </div>
 
-`fieldr` is a pure-Rust (`#![forbid(unsafe_code)]`), async-runtime-agnostic library for industrial automation and IIoT field-bus protocols — Modbus TCP/RTU, Siemens S7 (`S7-300`/`S7-400` S7comm), PLC/RTU PDU register coalescing, and typed Value-Timestamp-Quality (VTQ) telemetry models.
+`fieldr` encodes, decodes, and batches industrial PLC wire messages in pure Rust for any sync or async app.
 
-- **Strict wire-protocol scope**: Owns wire framing, address parsing, register-block coalescing, and client I/O traits without coupling to brokers, storage engines, or supervisory control layers.
-- **No unsafe or panicking paths**: Enforces `#![forbid(unsafe_code)]` and denies `unwrap_used`, `expect_used`, and `panic` across the workspace.
-- **Deterministic PDU planning**: Packs scattered Modbus registers (125-register PDU cap) and S7 read items (negotiated PDU cap) into minimal contiguous wire requests.
+- **Runtime-agnostic**: Depends only on `std`, `serde`, and `thiserror`. Pair it with `std::net`, Tokio, or custom transports.
+- **No unsafe or panics**: Enforces `#![forbid(unsafe_code)]` and denies `unwrap_used`, `expect_used`, and `panic`.
+- **Fewer PLC round-trips**: Packs scattered Modbus registers (125-register cap) and Siemens S7 reads into contiguous blocks.
 
 ## Crates
 
 | Crate | Purpose |
 | --- | --- |
 | `fieldr` | Facade crate re-exporting `core`, `modbus`, and `s7` |
-| `fieldr-core` | Typed VTQ (`Sample`, `Value`, `Quality`, `TimestampOrigin`), `RegisterBlock` coalescer, `FieldError`, `ProtocolClient`, and `SboWireFrame` |
-| `fieldr-modbus` | Pure-Rust Modbus TCP (MBAP) and Modbus RTU (CRC-16) client/server PDU codecs (FC01–FC06, FC15–FC16), `ModbusRegisterBank` with atomic writes & exceptions, and 125-register / 2000-coil coalescing |
-| `fieldr-s7` | Pure-Rust TPKT/COTP/SetupCommunication handshake codecs, S7comm read-only PDU & typed `DB` response decoder (`Bool`, `Int16`, `UInt16`, `Int32`, `Real32`, `Real64`), and address parser |
+| `fieldr-core` | Typed sensor samples (`Sample`, `Value`, `Quality`), register-block coalescer, and client traits |
+| `fieldr-modbus` | Modbus TCP (MBAP) and RTU (CRC-16) client/server codecs (`FC01`–`FC06`, `FC15`–`FC16`) and `ModbusRegisterBank` |
+| `fieldr-s7` | Siemens S7 handshake (`TPKT`/`COTP`/`SetupCommunication`), `DB` address parser, and typed response decoder |
 
 ## Quick Start
 
-Requires Rust 1.95 or newer. Add `fieldr` to your `Cargo.toml`:
+Requires Rust 1.95 or newer. Add `fieldr`:
 
 ```bash
 cargo add fieldr
 ```
 
-Coalesce holding registers, encode a Modbus TCP FC03 request, and parse an S7 DB address:
+Pack two holding registers, build a Modbus TCP read frame, and parse a Siemens S7 address:
 
 ```rust
 use fieldr::core::RegisterItem;
