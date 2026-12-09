@@ -15,6 +15,7 @@ publish = true
 serde = { version = "1", features = ["derive"] }
 thiserror = "2.0"
 fieldr-core = { path = "crates/fieldr-core", version = "=0.1.0" }
+fieldr-iec104 = { path = "crates/fieldr-iec104", version = "=0.1.0" }
 fieldr-modbus = { path = "crates/fieldr-modbus", version = "=0.1.0" }
 fieldr-s7 = { path = "crates/fieldr-s7", version = "=0.1.0" }
 
@@ -38,7 +39,6 @@ rust-version.workspace = true
 description = "Pure-Rust, runtime-agnostic industrial OT protocol codecs: Modbus TCP/RTU, Siemens S7 (S7comm), PLC PDU register coalescing, VTQ samples, and SBO wire frames"
 license.workspace = true
 repository.workspace = true
-homepage = "https://github.com/ml-rust/fieldr"
 readme = "README.md"
 keywords = ["modbus", "s7", "plc", "iiot", "industrial"]
 categories = ["encoding", "network-programming", "parsing"]
@@ -47,6 +47,7 @@ exclude = [".agents/", ".claude/", "resource/", ".github/", "crates/"]
 
 [dependencies]
 fieldr-core = { workspace = true }
+fieldr-iec104 = { workspace = true }
 fieldr-modbus = { workspace = true }
 fieldr-s7 = { workspace = true }
 

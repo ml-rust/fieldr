@@ -9,6 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `fieldr-iec104`: add pure-Rust IEC 60870-5-104 APCI (`U`/`S`/`I`), ASDU (`M_SP_TB_1`, `M_ME_NC_1`, `C_SC_NA_1`, `C_IC_NA_1`, `C_CS_NA_1`), and `CP56Time2a` wire codecs, plus `TimestampOrigin::HardwareSoe`, VTQ `Sample`, and `SboWireFrame` mappings.
 - `fieldr-modbus`: add `ModbusRegisterBank` for deterministic FC01-FC06 and FC15-FC16 PDU handling, plus symmetric TCP/RTU request and response frame codecs.
 - `fieldr-s7`: add TPKT/COTP (`CR`/`CC`) and S7comm `SetupCommunication` handshake codecs, plus big-endian typed `ReadVar` response decoding into `fieldr_core::Value`.
 

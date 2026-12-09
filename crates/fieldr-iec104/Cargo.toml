@@ -1,0 +1,18 @@
+[package]
+name = "fieldr-iec104"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Pure-Rust IEC 60870-5-104 APCI, ASDU, and CP56Time2a wire codec for fieldr"
+license.workspace = true
+repository.workspace = true
+keywords = ["iec104", "iec60870", "scada", "rtu", "industrial"]
+categories = ["encoding", "parsing", "network-programming"]
+publish.workspace = true
+
+[dependencies]
+fieldr-core = { workspace = true }
+serde = { workspace = true }
+
+[lints]
+workspace = true

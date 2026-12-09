@@ -95,6 +95,7 @@ jobs:
 
           for crate in \
             fieldr-core \
+            fieldr-iec104 \
             fieldr-modbus \
             fieldr-s7 \
             fieldr
